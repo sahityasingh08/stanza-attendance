@@ -59,7 +59,7 @@ export function openStore(where) {
   const db = typeof where === 'string' ? openFile(where) : where;
   db.exec('PRAGMA foreign_keys = ON');
   db.exec(`
-    CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS settings ("key" TEXT PRIMARY KEY, value TEXT NOT NULL); -- in quotes, or the driver for Turso writes KEY
     CREATE TABLE IF NOT EXISTS employees (
       id INTEGER PRIMARY KEY,
       room TEXT NOT NULL COLLATE NOCASE,

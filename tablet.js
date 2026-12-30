@@ -27,7 +27,7 @@ export function openTablets(store, door) {
   const { db } = store;
   db.exec(`CREATE TABLE IF NOT EXISTS tablets (
     id TEXT PRIMARY KEY,
-    key TEXT NOT NULL,
+    "key" TEXT NOT NULL,
     made INTEGER NOT NULL,
     seen INTEGER,           -- the last contact; empty until the pairing code was used
     about TEXT,             -- what the tablet says about itself, as JSON
