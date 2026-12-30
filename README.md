@@ -118,7 +118,7 @@ To set it up:
 
 1. Create a project at Vercel and connect a Turso database to it under Storage. That sets `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`.
 2. Add three environment variables, each a long random text: `SETUP_CODE` (whoever has it chooses the admin PIN), `CRON_SECRET` (for the daily call that sends the emails) and `SECRET_KEY` (encrypts the password of the sending address). Outside India also set `TIME_ZONE`, for example `Europe/London`.
-3. Run `npx vercel deploy --prod` in this folder.
+3. Run `npx vercel deploy --prod` in this folder. If Vercel refuses because the commit author has no access, connect your GitHub account to Vercel first, under Account Settings, Authentication.
 4. Open `https://<your project>.vercel.app/admin#setup=<SETUP_CODE>` and choose the PIN.
 
 `vercel.json` has the rest: servers in Mumbai, the daily call and where `/stanza-tablet.apk` leads. Vercel's free plan is for non-commercial use.
