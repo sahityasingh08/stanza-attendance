@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Face scan attendance with a local SQLite database",
+  "description": "Face scan attendance for a student residence",
   "scripts": {
     "start": "node server.js",
     "test": "node --test"
@@ -12,7 +12,9 @@
     "node": ">=22.13"
   },
   "dependencies": {
+    "@vercel/functions": "^4.0.9",
     "@vladmandic/face-api": "^1.7.15",
+    "libsql": "^0.5.29",
     "nodemailer": "^11.4.1"
   }
 }

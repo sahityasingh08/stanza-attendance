@@ -150,7 +150,7 @@ class MainActivity : ComponentActivity(), Ui, Menu.Actions {
     private fun show(work: () -> Unit) = runOnUiThread { if (menu == null) work() }
     override fun waiting(closer: Boolean) = show {
         val still = SystemClock.elapsedRealtime() - lastFace > 120_000 && !closer; light(!still)
-        screen.clock(when { store.students().isEmpty() -> "No students yet. Add them in Admin on the computer."; closer -> "Come closer"; else -> "Look at the tablet to mark attendance" })
+        screen.clock(when { store.students().isEmpty() -> "No students yet. Add them in Admin."; closer -> "Come closer"; else -> "Look at the tablet to mark attendance" })
     }
     override fun checking(text: String, progress: Double, box: Box?, picture: Picture) { val w = picture.width; val h = picture.height; show { awake(); screen.check(text, progress, box, w, h) } }
     override fun marked(name: String) = show { awake(); screen.name(name); voice.say(name) }
@@ -166,8 +166,8 @@ class MainActivity : ComponentActivity(), Ui, Menu.Actions {
     private fun closeMenu() { menu?.let(root::removeView); menu = null; lastFace = SystemClock.elapsedRealtime() }
     private fun status() = listOfNotNull(
         store["host"]?.let { "Connected to ${store["company"].orEmpty().ifEmpty { "the computer" }}, last contact ${store["latest"]?.toLongOrNull()?.let { t -> java.time.Instant.ofEpochMilli(t).atZone(store.zone()).format(DateTimeFormatter.ofPattern("d MMM, h:mm a", Locale.ENGLISH)) }}" } ?: "Not connected to a computer",
-        store.waitingCount().takeIf { it > 0 }?.let { "$it not sent yet. They are sent as soon as the computer can be reached." },
-        if (lock.full) "Locked: this app cannot be closed or removed without the password" else "Not fully locked. In Admin on the computer, use Set up by cable.",
+        store.waitingCount().takeIf { it > 0 }?.let { "$it not sent yet. They are sent as soon as there is a connection." },
+        if (lock.full) "Locked: this app cannot be closed or removed without the password" else "Not fully locked. In Admin, look under Tablet.",
         "${store.students().size} students, version ${packageManager.getPackageInfo(packageName, 0).versionName}",
     )
     /** What Admin on the computer shows about this tablet. */

@@ -63,7 +63,7 @@ class Menu(context: Context, private val password: Password, private val voice: 
         addView(button("Wi-Fi", Screen.PALE) { actions.wifi() }, spaced())
         addView(button("Connect to another computer", Screen.PALE) { sure("Connect to another computer?", "The tablet forgets the students and shows how to connect again.", "Forget and connect") { actions.reconnect() } }, spaced())
         addView(button("Close the app", Screen.PALE) { sure("Close the app?", "Nobody can scan until the app is opened again or the tablet is restarted. Either one locks it again.", "Close the app") { actions.leave() } }, spaced())
-        addView(button("Remove the app", Screen.PALE) { sure("Remove the app from this tablet?", "Attendance stays on the computer. Marks that were not sent yet are lost.", "Remove the app") { actions.remove() } }, spaced())
+        addView(button("Remove the app", Screen.PALE) { sure("Remove the app from this tablet?", "Attendance that was sent stays saved. Marks that were not sent yet are lost.", "Remove the app") { actions.remove() } }, spaced())
         addView(button("Back to scanning", Screen.YELLOW) { onClose() }, spaced(20))
     }
     private fun sure(title: String, detail: String, yes: String, go: () -> Unit) = column(520) { line(title, 28f, true); line(detail, 18f, below = 16); addView(button(yes, Screen.BLUSH) { go() }, spaced()); addView(button("Back", Screen.PALE) { list() }, spaced()) }

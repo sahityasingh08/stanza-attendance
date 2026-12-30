@@ -39,6 +39,8 @@ $('another').onclick = () => { $('form').reset(); $('form').hidden = false; $('s
 (async () => {
   config = await api('GET', '/api/state');
   if (config.needsSetup) return location.replace('/admin');
+  if (config.locked) return location.replace('/admin#device');
+  if (config.hosted) $('terms').textContent = 'I agree to my photo and face data being stored online for attendance.';
   $('company').textContent = `${config.company} registration`;
   if (!config.selfRegister && !config.admin) { $('error').textContent = 'Ask your admin to register you.'; $('take').disabled = true; }
   await camera();

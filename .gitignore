@@ -8,3 +8,7 @@ tablet/build/
 tablet/.gradle/
 tablet/.kotlin/
 tablet/local.properties
+# What the build for the internet makes.
+dist/
+.vercel/
+.env*

@@ -180,6 +180,7 @@ dialog h2 { margin-bottom: 16px; font-size: 1.4rem; overflow-wrap: anywhere; }
 .steps .busy::before { background: var(--yellow); border-color: var(--ink); animation: pulse 1s ease-in-out infinite alternate; }
 .steps .failed { color: var(--late); font-weight: 600; } .steps .failed::before { background: var(--late); border-color: var(--late); }
 @keyframes pulse { to { opacity: .35; } }
+#devices { margin-top: 40px; max-width: 620px; display: grid; gap: 14px; } #devices h2 { font-size: 1.35rem; margin-bottom: -10px; } #devices .act { text-align: right; }
 #mail { margin-top: 40px; max-width: 620px; display: grid; gap: 14px; } #mail h2 { font-size: 1.35rem; margin-bottom: 4px; } #mail .foot { align-items: center; } #mail .foot span { flex: 1 1 160px; }
 #mail summary { cursor: pointer; font-weight: 600; } #mail details[open] { display: grid; gap: 12px; } #mail details .pair { margin-top: 12px; } #mail .hint { margin: 0; } #mail .hint .tools { margin-top: 12px; }
 [hidden].stack { display: none; } td.mail { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }

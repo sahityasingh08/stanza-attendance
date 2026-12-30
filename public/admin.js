@@ -23,20 +23,26 @@ function openDialog(html) {
 }
 
 function gate() {
-  const setup = state.needsSetup;
+  // On the internet: the setup needs the code from the link, and the portal sends a device that is not allowed yet here.
+  const setup = state.needsSetup, allow = !setup && state.hosted && location.hash === '#device', code = /^#setup=(\w+)$/.exec(location.hash)?.[1], digits = state.hosted ? 8 : 4;
+  const [title, text, button] = setup ? ['Set up attendance', 'Choose a PIN. You need it to see reports and manage students. It cannot be recovered, so keep it safe.', 'Finish setup']
+    : allow ? ['Allow this device', 'Type the admin PIN once. From then on this device can take attendance, until you remove it under Settings.', 'Allow this device'] : [esc(state.company), 'Enter the admin PIN to continue.', 'Sign in'];
   app.innerHTML = `<div class="gate"><form class="sheet stack">
-    <div><h1>${setup ? 'Set up attendance' : esc(state.company)}</h1><p class="sub">${setup ? 'Choose a PIN. You need it to see reports and manage students. It cannot be recovered, so keep it safe.' : 'Enter the admin PIN to continue.'}</p></div>
+    <div><h1>${title}</h1><p class="sub">${text}</p></div>
+    ${setup && state.hosted && !code ? '<label>Setup code<input name="code" required autocomplete="off" spellcheck="false"></label>' : ''}
     ${setup ? '<label>Company name<input name="company" value="Stanza" required maxlength="80"></label>' : ''}
-    <label>${setup ? 'Admin PIN (4 to 12 digits)' : 'Admin PIN'}<input name="pin" type="password" inputmode="numeric" required autocomplete="${setup ? 'new-password' : 'current-password'}"></label>
+    <label>${setup ? `Admin PIN (${digits} to 12 digits)` : 'Admin PIN'}<input name="pin" type="password" inputmode="numeric" required autocomplete="${setup ? 'new-password' : 'current-password'}"></label>
     ${setup ? '<label>Repeat PIN<input name="again" type="password" inputmode="numeric" required autocomplete="new-password"></label>' : ''}
     <p class="error" role="alert"></p>
-    <div class="foot">${setup ? '' : '<a class="btn plain" href="/">Back to the portal</a>'}<button class="btn" type="submit">${setup ? 'Finish setup' : 'Sign in'}</button></div>
+    <div class="foot">${setup ? '' : allow ? '<a class="btn plain" href="/admin">Open Admin</a>' : '<a class="btn plain" href="/">Back to the portal</a>'}<button class="btn" type="submit">${button}</button></div>
   </form></div>`;
   const form = app.querySelector('form');
   form.querySelector('input').focus();
   onSubmit(form, async (v) => {
     if (setup && v.pin !== v.again) throw new Error('The two PINs do not match.');
-    await api('POST', setup ? '/api/setup' : '/api/login', v);
+    if (allow) { await api('POST', '/api/devices', v); return location.replace('/'); }
+    await api('POST', setup ? '/api/setup' : '/api/login', { code, ...v });
+    if (location.hash) history.replaceState(null, '', '/admin');
     tab = 'add';
     await boot();
   });
@@ -69,7 +75,7 @@ const views = {
         ${who ? '' : '<label>Parent\'s email<small>Optional. Gets an email when this student has no attendance for a day.</small><input name="parent_email" type="email" multiple maxlength="400" autocomplete="off"></label>'}
         <div class="how" role="radiogroup" aria-label="How to add the face"><label><input type="radio" name="how" value="photo" checked><span>Upload photo</span></label><label><input type="radio" name="how" value="live"><span>Scan live</span></label></div>
         <div id="byPhoto"><label class="drop"><input type="file" accept="image/*" multiple><strong>Choose photos</strong><small>JPG or PNG with only this student in it. Two or three photos make scanning more reliable.</small></label><ul class="shots" id="shots"></ul></div>
-        <p class="sub">Only add students who agreed to their photo and face data being stored on this computer.</p>
+        <p class="sub">Only add students who agreed to their photo and face data being stored ${state.hosted ? 'online' : 'on this computer'}.</p>
         <p class="error" role="alert"></p>
         <button class="btn big" type="submit">${verb}</button>
       </div>
@@ -181,12 +187,19 @@ const views = {
   async tablet(el) {
     const first = await api('GET', '/api/tablets'), passwordFields = '<label>Tablet password (6 to 12 digits)<input name="password" type="password" inputmode="numeric" pattern="[0-9]{6,12}" title="6 to 12 digits" required autocomplete="new-password"></label><label>Repeat it<input name="again" type="password" inputmode="numeric" required autocomplete="new-password"></label>';
     const savePassword = async (v) => { if (v.password !== v.again) throw new Error('The two passwords do not match.'); await api('PUT', '/api/tablets/password', { password: v.password }); };
-    el.innerHTML = `<div class="head"><div><h1>Reception tablet</h1><p>It scans by itself, then shows and says the student's name. While this computer is off it keeps going, and sends its marks later.</p>${first.password ? '<p>To change its volume or Wi-Fi, or to close the app, hold a finger on its screen for three seconds and type the tablet password.</p>' : ''}</div>${first.password ? '<div class="tools"><button class="btn plain" id="change">Change tablet password</button></div>' : ''}</div>`;
+    el.innerHTML = `<div class="head"><div><h1>Reception tablet</h1><p>It scans by itself, then shows and says the student's name. ${state.hosted ? 'Without internet' : 'While this computer is off'} it keeps going, and sends its marks later.</p>${first.password ? '<p>To change its volume or Wi-Fi, or to close the app, hold a finger on its screen for three seconds and type the tablet password.</p>' : ''}</div>${first.password ? '<div class="tools"><button class="btn plain" id="change">Change tablet password</button></div>' : ''}</div>`;
     if (!first.password) {
       el.insertAdjacentHTML('beforeend', `<form class="sheet stack"><h2>First, choose a tablet password</h2><p>Nobody can close, change or remove the app on the tablet without it. It is not your admin PIN.</p>${passwordFields}<p class="error" role="alert"></p><div class="foot"><button class="btn" type="submit">Save password</button></div></form>`);
       return onSubmit(el.querySelector('form'), async (v) => { await savePassword(v); await render(); });
     }
-    el.insertAdjacentHTML('beforeend', `<div id="tablets"></div><div class="ways">
+    // Only a computer with a cable can give the app Android's rights over the tablet, so on the internet that part is told, not done.
+    el.insertAdjacentHTML('beforeend', state.hosted ? `<div id="tablets"></div><div class="ways">
+      <section class="way"><h2>Connect a tablet</h2>
+        <ol><li>On the tablet, open <strong>${esc(location.host)}/stanza-tablet.apk</strong> in the browser and install the app.</li><li>Open the app and hold the tablet's front camera in front of the code.</li></ol>
+        <div class="tools"><button class="btn" id="code">Show the code</button><a class="btn plain" href="/stanza-tablet.apk">Save the app file</a></div></section>
+      <section class="way"><h2>So that nobody can close or remove it</h2><p>Android gives an app this right only over a USB cable, from the version of this app that runs on a computer.</p>
+        <ol><li>Start that version and set the tablet up there: Tablet, Set up by cable.</li><li>On the tablet, hold a finger on the screen for three seconds, type the tablet password and choose Connect to another computer.</li><li>Hold the tablet's front camera in front of the code from this page. It stays locked.</li></ol></section></div>`
+    : `<div id="tablets"></div><div class="ways">
       <section class="way"><h2>Set up by cable</h2><p>Installs the app, locks the tablet and connects it. Android lets an app block closing and removing only if it is set up this way.</p>
         <ol><li>Take a new or reset tablet. Before you reset one, remove its Google or Samsung account under Settings, Accounts.</li><li>Switch it on, join the same Wi-Fi as this computer and skip every sign-in. Do not set a screen lock.</li><li>Under Settings, About tablet, tap Build number seven times. Then turn on USB debugging under Developer options.</li><li>Plug it into this computer and tap Allow on the tablet.</li></ol>
         <ul class="steps" role="status" hidden></ul><p class="error" role="alert"></p><button class="btn" id="cable">Set up the tablet</button></section>
@@ -199,18 +212,21 @@ const views = {
       const ago = (t) => { const s = (Date.now() - t) / 1000, d = new Date(t); return s < 60 ? 'Now' : `${d.toDateString() === new Date().toDateString() ? '' : `${d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}, `}${clock(d.toTimeString().slice(0, 8))}`; };
       const known = tablets.filter((t) => t.seen);
       const html = (problem ? `<p class="error" role="alert">${esc(problem)}</p>` : '') + (known.length ? `<div class="scroll"><table class="cards"><thead><tr><th>Tablet</th><th>Protection</th><th>Last contact</th><th>Battery</th><th>Students</th><th></th></tr></thead><tbody>${known.map((t) => `<tr><td class="main"><strong>${esc(t.name)}</strong>${t.pin ? '<br><span class="sub">Has a screen lock. Remove it, or it stops there after a restart.</span>' : ''}</td><td data-k="Protection"><span class="st st-${t.locked ? 'Present' : 'Late'}">${t.locked ? 'Locked' : 'Not locked'}</span></td><td data-k="Last contact">${t.removed ? 'Disconnects at its next contact' : ago(t.seen)}</td><td data-k="Battery"><span class="${t.battery < 25 && !t.power ? 'st st-Late' : ''}">${Number(t.battery)}%${t.power ? ', charging' : ''}</span></td><td data-k="Students">${Number(t.students)}</td><td class="act">${t.removed ? '' : `<button class="btn plain danger" data-off="${t.id}" data-name="${esc(t.name)}">Disconnect</button>`}</td></tr>`).join('')}</tbody></table></div>` : '')
-        + (unknown.length ? `<p class="hint"><strong>${esc(new Intl.ListFormat('en').format(unknown))}</strong> ${unknown.length === 1 ? 'has' : 'have'} to scan once more at the portal on this computer, or get a new photo. Then the tablet knows them too.</p>` : '');
+        + (unknown.length ? `<p class="hint"><strong>${esc(new Intl.ListFormat('en').format(unknown))}</strong> ${unknown.length === 1 ? 'has' : 'have'} to scan once more at the portal${state.hosted ? '' : ' on this computer'}, or get a new photo. Then the tablet knows them too.</p>` : '');
       if (list.dataset.html !== html) { // only when something changed, so that a button does not vanish under the mouse
         list.innerHTML = list.dataset.html = html;
         list.querySelectorAll('[data-off]').forEach((b) => (b.onclick = () => disconnectForm(b.dataset.off, b.dataset.name)));
       }
+      if (steps) showSteps(cable);
+      if (pairing && known.some((t) => t.id === pairing)) { pairing = null; dialog.close(); }
+    };
+    const showSteps = (cable) => {
       steps.hidden = !cable; trouble.textContent = cable?.problem ?? ''; go.disabled = Boolean(cable && !cable.problem && cable.step < 4); go.textContent = !cable ? 'Set up the tablet' : go.disabled ? 'Setting up' : cable.problem ? 'Try again' : 'Set up another tablet';
       if (cable) steps.innerHTML = [`${cable.name ? `Found ${cable.name}` : 'Look for the tablet'}`, 'Install the app, up to two minutes', cable.open && cable.step > 2 ? `Not locked. ${cable.open}` : 'Lock the tablet', 'Connect it to this computer'].map((t, i) => `<li class="${i === 2 && cable.open && cable.step > 2 ? 'failed' : i < cable.step ? 'ready' : i === cable.step && !cable.problem ? 'busy' : ''}">${esc(i === cable.step && cable.note ? cable.note : t)}</li>`).join('');
-      if (pairing && known.some((t) => t.id === pairing)) { pairing = null; dialog.close(); }
     };
     const look = async () => { try { show(await api('GET', '/api/tablets')); } catch (e) { if (e.status === 401) boot(); } };
     show(first); clocks.push(setInterval(look, 1500));
-    go.onclick = async () => { trouble.textContent = ''; go.disabled = true; try { await api('POST', '/api/tablets/cable', {}); } catch (e) { trouble.textContent = e.message; } await look(); };
+    if (go) go.onclick = async () => { trouble.textContent = ''; go.disabled = true; try { await api('POST', '/api/tablets/cable', {}); } catch (e) { trouble.textContent = e.message; } await look(); };
     el.querySelector('#change').onclick = () => {
       openDialog(`<h2>Change the tablet password</h2><form class="stack"><p>Connected tablets take it over at their next contact.</p>${passwordFields}<p class="error" role="alert"></p><div class="foot"><button type="button" class="btn plain" data-close>Cancel</button><button class="btn" type="submit">Save password</button></div></form>`);
       onSubmit(dialog.querySelector('form'), async (v) => { await savePassword(v); dialog.close(); });
@@ -243,8 +259,9 @@ const views = {
       <label>Real face check<small>Refuses photos, phones and screens. Students only look at the camera.</small><select name="real_check">${[['normal', 'Normal'], ['strict', 'Strict: slower, may refuse real students in poor light'], ['off', 'Off: photos can mark attendance']].map(([v, t]) => `<option value="${v}" ${v === s.real_check ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       <label class="check"><input type="checkbox" name="self_register" ${s.self_register ? 'checked' : ''}><span>Let students register themselves<br><small>Turn this off once everyone is registered, so only you can add students.</small></span></label>
       <p class="error" role="alert"></p><div class="foot"><span id="saved" role="status" class="sub"></span><button class="btn" type="submit">Save settings</button></div></form>
-      <p class="key">New rules apply to scans from now on. Saved days do not change.</p><section id="mail"></section>`;
+      <p class="key">New rules apply to scans from now on. Saved days do not change.</p><section id="mail"></section><section id="devices"></section>`;
     mailForm(el.querySelector('#mail'), m);
+    if (state.hosted) await deviceList(el.querySelector('#devices'));
     onSubmit(el.querySelector('form'), async (v, form) => {
       const next = await api('PUT', '/api/settings', { ...v, weekly_off: new FormData(form).getAll('off').map(Number), self_register: 'self_register' in v });
       state.company = next.company; state.realCheck = next.real_check; app.querySelector('.bar strong').textContent = next.company;
@@ -253,16 +270,23 @@ const views = {
   },
 };
 
+// On the internet: the devices that may take attendance, last in the settings.
+async function deviceList(el) {
+  const rows = await api('GET', '/api/devices');
+  el.innerHTML = `<h2>Devices that take attendance</h2><p class="sub">No other device can open the portal. To allow one, open the portal on it and type the admin PIN there.</p>${rows.length ? `<table class="cards"><tbody>${rows.map((d) => `<tr><td class="main"><strong>${esc(d.name)}</strong><br><span class="sub">Allowed on ${new Date(d.made).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}</span></td><td class="act"><button class="btn plain danger" data-remove="${d.id}">Remove</button></td></tr>`).join('')}</tbody></table>` : '<p>None yet. This one can open the portal while you are signed in.</p>'}<p class="error" role="alert"></p>`;
+  el.querySelectorAll('[data-remove]').forEach((b) => (b.onclick = async () => { b.disabled = true; try { await api('DELETE', `/api/devices/${b.dataset.remove}`); await deviceList(el); } catch (e) { el.querySelector('.error').textContent = e.message; b.disabled = false; } }));
+}
+
 // Emails to parents, below the other settings.
 function mailForm(el, m, said = '') {
   const day = (d) => longDate(d), names = (list) => esc(list.length > 8 ? `${list.slice(0, 7).join(', ')} and ${list.length - 7} more` : new Intl.ListFormat('en').format(list));
   const last = m.last && `${day(m.last.date)}: ${m.last.sent ? `${plural(m.last.sent, 'email')} sent` : 'no email sent'}${m.last.none ? `, ${m.last.none} without a parent's email` : ''}${m.last.refused ? `, ${plural(m.last.refused, 'address', 'addresses')} refused, see Daily` : ''}.`;
   el.innerHTML = `${m.waiting.map((w) => `<div class="hint ask"><p>${esc(w.text)} ${plural(w.students, 'student has', 'students have')} no attendance for that day.</p><div class="tools"><button class="btn" data-yes="${w.date}">Email their parents</button><button class="btn plain" data-no="${w.date}">Do not send</button></div></div>`).join('')}
-    <form class="sheet stack"><div><h2>Emails to parents</h2><p class="sub">Just after midnight, the parents of every student without attendance for that day get an email. This computer has to be on and online then. If it is not, the emails go out as soon as it is.</p></div>
+    <form class="sheet stack"><div><h2>Emails to parents</h2><p class="sub">Just after midnight, the parents of every student without attendance for that day get an email. ${state.hosted ? 'It goes out by itself, at 1:30 am at the latest.' : 'This computer has to be on and online then. If it is not, the emails go out as soon as it is.'}</p></div>
       <label class="check"><input type="checkbox" name="on" ${m.on ? 'checked' : ''}><span>Email parents when a student has no attendance</span></label>
       <div class="stack" id="account" ${m.on ? '' : 'hidden'}>
         <label>Send from<input name="from" type="email" value="${esc(m.from)}" maxlength="200" autocomplete="off" placeholder="reception@gmail.com"></label>
-        <label>App password<small>For Gmail, turn on 2-Step Verification, then create an app password at <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">myaccount.google.com/apppasswords</a>. It is saved on this computer.</small><input name="password" type="password" autocomplete="new-password" maxlength="200" placeholder="${m.saved ? 'Saved. Type a new one to change it.' : ''}"></label>
+        <label>App password<small>For Gmail, turn on 2-Step Verification, then create an app password at <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">myaccount.google.com/apppasswords</a>. It is saved ${state.hosted ? 'encrypted' : 'on this computer'}.</small><input name="password" type="password" autocomplete="new-password" maxlength="200" placeholder="${m.saved ? 'Saved. Type a new one to change it.' : ''}"></label>
         <details><summary>Mail server</summary><p class="sub">Found by itself for Gmail, Yahoo, iCloud and Zoho. For a company address at Google, enter smtp.gmail.com and 465.</p><div class="pair"><label>Server<input name="host" value="${esc(m.host)}" maxlength="200" autocomplete="off" autocapitalize="none" spellcheck="false"></label><label>Port<input name="port" type="number" min="1" max="65535" value="${m.host ? Number(m.port) : ''}"></label></div></details>
       </div>
       ${m.problem ? `<p class="error">${esc(m.problem)}</p>` : ''}${m.on && last ? `<p>${esc(last)}</p>` : ''}${m.on && m.missing.length ? `<p class="sub">No parent's email yet: ${names(m.missing)}. Add it under Students, Edit.</p>` : ''}

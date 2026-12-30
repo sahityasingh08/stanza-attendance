@@ -1,5 +1,5 @@
-// The tablet at the reception. It scans by itself and only tells this computer who was marked. This is its door on the
-// local network, open only while a tablet is connected; everything else stays on this computer.
+// The tablet at the reception. It scans by itself and only tells the app who was marked. On this computer its door is a
+// port on the local network, open only while a tablet is connected. On the internet it is the address /api/tablet.
 // Both ends hold the key from the pairing code and encrypt every message with it. The other end is tablet/…/Link.kt.
 import net from 'node:net';
 import { createCipheriv, createDecipheriv, createHash, pbkdf2Sync, randomBytes } from 'node:crypto';
@@ -22,7 +22,8 @@ export function unseal(key, id, way, text) {
   return JSON.parse(Buffer.concat([d.update(text.subarray(12, -16)), d.final()]));
 }
 
-export function openTablets(store, port) {
+// door is the port, or the address of the app on the internet, like https://example.vercel.app.
+export function openTablets(store, door) {
   const { db } = store;
   db.exec(`CREATE TABLE IF NOT EXISTS tablets (
     id TEXT PRIMARY KEY,
@@ -33,13 +34,14 @@ export function openTablets(store, port) {
     removed INTEGER NOT NULL DEFAULT 0
   )`);
   const all = () => db.prepare('SELECT * FROM tablets').all();
+  const online = typeof door === 'string';
   let server = null, problem = null;
 
   // The students a tablet can recognise. A tablet that has this version already does not get them again.
   function students() {
-    const rows = db.prepare("SELECT e.id, e.name, f.descriptor d FROM faces f JOIN employees e ON e.id = f.employee_id WHERE e.left_on IS NULL AND f.model = 'ir101' GROUP BY e.id HAVING f.id = MAX(f.id) ORDER BY e.id").all()
-      .map(({ id, name, d }) => ({ id, name, face: Buffer.from(new Float32Array(JSON.parse(d)).buffer).toString('base64') }));
-    return { rows, version: createHash('sha256').update(JSON.stringify(rows)).digest('hex').slice(0, 16) };
+    const list = (what) => db.prepare(`SELECT e.id, e.name, ${what} d FROM faces f JOIN employees e ON e.id = f.employee_id WHERE e.left_on IS NULL AND f.model = 'ir101' GROUP BY e.id HAVING f.id = MAX(f.id) ORDER BY e.id`).all();
+    const version = createHash('sha256').update(JSON.stringify(list('substr(f.descriptor, 1, 60)').map(({ id, name, d }) => [id, name, d]))).digest('hex').slice(0, 16); // the first few numbers tell one face from another
+    return { version, rows: () => list('f.descriptor').map(({ id, name, d }) => ({ id, name, face: Buffer.from(new Float32Array(JSON.parse(d)).buffer).toString('base64') })) };
   }
 
   function answer(tablet, { ask, told, list: has, about }) {
@@ -54,10 +56,19 @@ export function openTablets(store, port) {
     const now = new Date(), s = store.settings(), { rows, version } = students();
     return {
       ask, now: now.getTime(), day: dateOf(now), zone: Intl.DateTimeFormat().resolvedOptions().timeZone, company: s.company, level: s.real_check, matching: s.matching, password: store.raw('tablet_password') ?? null,
-      list: version, ...(has === version ? {} : { students: rows }), marked: db.prepare('SELECT employee_id id FROM attendance WHERE date = ?').all(dateOf(now)).map((r) => r.id),
+      list: version, ...(has === version ? {} : { students: rows() }), marked: db.prepare('SELECT employee_id id FROM attendance WHERE date = ?').all(dateOf(now)).map((r) => r.id),
     };
   }
 
+  // The answer to a message: the tablet's id, the length and the encrypted question. Null when it is not from one of our tablets.
+  function reply(got) {
+    const id = got.subarray(0, 8), tablet = db.prepare('SELECT * FROM tablets WHERE id = ?').get(id.toString('hex'));
+    if (!tablet) return null;
+    const key = Buffer.from(tablet.key, 'hex');
+    let ask;
+    try { ask = unseal(key, id, 'ask', got.subarray(12)); } catch { return null; }
+    return seal(key, id, 'answer', answer(tablet, ask));
+  }
   function serve(socket) {
     let got = Buffer.alloc(0), size;
     socket.setTimeout(15_000, () => socket.destroy());
@@ -69,21 +80,17 @@ export function openTablets(store, port) {
       if (size < 28 || size > MOST) return socket.destroy();
       if (got.length < 12 + size) return;
       socket.removeAllListeners('data');
-      const id = got.subarray(0, 8), tablet = db.prepare('SELECT * FROM tablets WHERE id = ?').get(id.toString('hex'));
-      if (!tablet) return socket.destroy();
-      const key = Buffer.from(tablet.key, 'hex');
-      let ask;
-      try { ask = unseal(key, id, 'ask', got.subarray(12, 12 + size)); } catch { return socket.destroy(); } // not from our tablet
-      try { socket.end(seal(key, id, 'answer', answer(tablet, ask))); } catch (e) { console.error('Tablet:', e); socket.destroy(); }
+      try { const out = reply(got.subarray(0, 12 + size)); if (out) socket.end(out); else socket.destroy(); } catch (e) { console.error('Tablet:', e); socket.destroy(); }
     });
   }
 
   function listen() {
+    if (online) return;
     const wanted = all().length > 0;
     if (!wanted) { server?.close(); server = null; }
     if (!wanted || server) return;
     problem = null;
-    server = net.createServer(serve).on('error', (e) => { problem = e.code === 'EADDRINUSE' ? `Another program is using port ${port}. Close it, then restart this app.` : e.message; server = null; }).listen(port);
+    server = net.createServer(serve).on('error', (e) => { problem = e.code === 'EADDRINUSE' ? `Another program is using port ${door}. Close it, then restart this app.` : e.message; server = null; }).listen(door);
   }
   const tidy = () => db.prepare('DELETE FROM tablets WHERE seen IS NULL AND made < ?').run(Date.now() - 15 * 60_000); // codes nobody used
 
@@ -99,7 +106,7 @@ export function openTablets(store, port) {
     const id = randomBytes(8), key = randomBytes(32);
     db.prepare('INSERT INTO tablets (id, key, made) VALUES (?, ?, ?)').run(id.toString('hex'), key.toString('hex'), Date.now());
     listen();
-    return { id: id.toString('hex'), code: `stanza1 ${addresses().slice(0, 4).join(',') || '127.0.0.1'} ${port} ${id.toString('base64url')} ${key.toString('base64url')}` };
+    return { id: id.toString('hex'), code: `stanza1 ${online ? `${door} 443` : `${addresses().slice(0, 4).join(',') || '127.0.0.1'} ${door}`} ${id.toString('base64url')} ${key.toString('base64url')}` };
   }
   // The tablet forgets the students at its next contact, and only then is it really gone.
   function remove(id) {
@@ -119,5 +126,5 @@ export function openTablets(store, port) {
   const met = (id, locked = false) => all().some((t) => { const about = JSON.parse(t.about ?? '{}'); return t.seen && (t.id === id || about.ping === id) && (!locked || about.locked); });
 
   tidy(); listen();
-  return { add, remove, savePassword, state, met, close: () => server?.close() };
+  return { add, remove, savePassword, state, met, reply, close: () => server?.close() };
 }

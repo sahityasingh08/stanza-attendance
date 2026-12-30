@@ -47,12 +47,18 @@ function checkNumbers(d, { size }) {
   if (!Array.isArray(d) || d.length !== size || !d.every(Number.isFinite) || (size === 512 && Math.abs(Math.hypot(...d) - 1) > 0.01)) throw new UserError('Face data is not valid. Reload this page.');
 }
 
-export function openStore(file) {
+function openFile(file) {
   if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(file);
+  db.exec('PRAGMA journal_mode = WAL');
+  return db;
+}
+
+// The name of a file, or a database that is open already: on the internet it is at Turso, see online/database.js.
+export function openStore(where) {
+  const db = typeof where === 'string' ? openFile(where) : where;
+  db.exec('PRAGMA foreign_keys = ON');
   db.exec(`
-    PRAGMA journal_mode = WAL;
-    PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS employees (
       id INTEGER PRIMARY KEY,
@@ -151,7 +157,7 @@ export function openStore(file) {
 
   function settings() {
     const s = { ...DEFAULTS };
-    for (const k of Object.keys(DEFAULTS)) { const v = raw(k); if (v !== undefined) s[k] = JSON.parse(v); }
+    for (const { key, value } of db.prepare('SELECT key, value FROM settings').all()) if (Object.hasOwn(s, key)) s[key] = JSON.parse(value);
     return s;
   }
 

@@ -137,10 +137,11 @@ show(null); tick(); setInterval(tick, 1000);
 async function refresh() {
   config = await api('GET', '/api/state');
   if (config.needsSetup || (trial && !config.admin)) return location.replace('/admin');
+  if (config.locked) return location.replace('/admin#device'); // on the internet, the admin allows each device once
   $('company').textContent = `${config.company} attendance portal`;
   $('join').hidden = trial || (!config.selfRegister && !config.admin);
   $('readings').hidden = !trial; document.querySelector('.marked').hidden = trial;
   await showToday();
 }
 setInterval(() => refresh().catch(() => {}), 30000);
-refresh().then(() => config.needsSetup || start()).catch((e) => { say(e.message, 'bad'); $('retry').hidden = false; $('retry').onclick = () => location.reload(); });
+refresh().then(() => config.needsSetup || config.locked || start()).catch((e) => { say(e.message, 'bad'); $('retry').hidden = false; $('retry').onclick = () => location.reload(); });

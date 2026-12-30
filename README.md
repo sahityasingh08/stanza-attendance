@@ -2,6 +2,7 @@
 
 Start it with `npm start` (or double-click `start.command` on a Mac), then open http://localhost:4600 in Chrome or Safari.
 Needs Node.js 22.13 or newer and a webcam. Run `npm install` once if `node_modules` is missing.
+It can also run [on the internet](#on-the-internet), at Vercel.
 
 | Screen | Address | Use |
 | --- | --- | --- |
@@ -79,6 +80,7 @@ If the app crashes, or something else comes to the front, it is back and locked 
 
 - The tablet checks and recognises faces itself, with the same models and rules as the portal. For that it keeps the names and face numbers of the students, but no photos.
 - Attendance is marked once a day per student, whether at the tablet or at the portal. The day and time are those of this computer.
+- It connects to the app on the internet in the same way: hold it in front of the code that Admin shows there. A tablet that was set up by cable stays locked when it changes over (tablet password, Connect to another computer).
 - While this computer is off or out of reach, the tablet goes on by itself and sends its marks later. New students and changes reach it within 15 seconds, when both are on the same network.
 - Everything they send each other is encrypted with a key from the pairing code. This computer listens on port 4601 only while a tablet is connected.
 
@@ -94,20 +96,43 @@ Add a parent's email to each student (Students, Edit), then switch the emails on
 - This computer has to be on, awake and online after midnight. If it is not, the emails go out as soon as it is, for up to seven days back.
 - Nobody gets an email for a weekly day off, for the day a student was added, or for days before the emails were switched on. Each student and day brings one email at most.
 - The emails wait, and the sending address is told so, while a tablet that is out of contact may still have marks for that day, or when nobody out of five or more students was marked, as on a holiday. Settings then asks whether to send them.
-- The app password is saved in `data/attendance.db` as plain text, so that the app can use it. It can be revoked in the Google account at any time.
+- The app password is saved in `data/attendance.db` as plain text, so that the app can use it. On the internet it is encrypted. It can be revoked in the Google account at any time.
 
 Daily shows for each absent student whether the email was sent. A correction made there later does not take an email back.
 
+## On the internet
+
+The same app runs at Vercel, with a database at Turso, which is SQLite as well. Pages and models are plain files there, and `api/index.js` answers everything under `/api`. Its database starts empty and has nothing to do with the one on a computer.
+
+| | On a computer | On the internet |
+| --- | --- | --- |
+| Portal and registration | Open to anyone at that computer | Only on devices where the admin PIN was typed once. Settings lists them and removes them |
+| Admin PIN | 4 to 12 digits | 8 to 12 digits |
+| Data | `data/attendance.db` | A database at Turso |
+| Tablet | On the same network | Anywhere with internet, over HTTPS. Changes reach it within a minute |
+| Emails to parents | Just after midnight | Within ten minutes after midnight while a tablet is connected, otherwise between 12:30 and 1:30 am |
+
+After five wrong PINs the address they come from has to wait, longer each time.
+
+To set it up:
+
+1. Create a project at Vercel and connect a Turso database to it under Storage. That sets `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`.
+2. Add three environment variables, each a long random text: `SETUP_CODE` (whoever has it chooses the admin PIN), `CRON_SECRET` (for the daily call that sends the emails) and `SECRET_KEY` (encrypts the password of the sending address). Outside India also set `TIME_ZONE`, for example `Europe/London`.
+3. Run `npx vercel deploy --prod` in this folder.
+4. Open `https://<your project>.vercel.app/admin#setup=<SETUP_CODE>` and choose the PIN.
+
+`vercel.json` has the rest: servers in Mumbai, the daily call and where `/stanza-tablet.apk` leads. Vercel's free plan is for non-commercial use.
+
 ## Database
 
-Everything is in `data/attendance.db` (SQLite): `employees` (students: name, room, parent's email), `photos`, `faces`, `attendance`, `absences` (emails sent), `scans`, `blocked`, `tablets`, `settings`.
+Everything is in `data/attendance.db` (SQLite): `employees` (students: name, room, parent's email), `photos`, `faces`, `attendance`, `absences` (emails sent), `scans`, `blocked`, `tablets`, `visitors` (who is signed in), `tries` (wrong PINs), `settings`.
 To back up, stop the app and copy the `data` folder. It holds photos and biometric data, so keep copies private.
 Databases from earlier versions are upgraded on start: the USN becomes the room number. Students, faces and attendance stay as they are.
 Faces saved before 30 December 2026 come from an older recogniser. Those students scan as usual, and their first clear scan also saves the new numbers. Nobody has to register again.
 
 ## Limits
 
-- The portal and the admin run on one computer and answer only on `localhost`. The screens fit phones, but phone browsers allow the camera only on `localhost` or over HTTPS.
-- A new day starts at midnight on this computer's clock.
+- On a computer the portal and the admin answer only on `localhost`. To use them on a phone, run the app on the internet, because phone browsers allow the camera only on `localhost` or over HTTPS.
+- A new day starts at midnight on this computer's clock. On the internet it is midnight in India, or in the `TIME_ZONE` you set.
 
 Models and their licences: `models/README.txt` and `tablet/models/README.txt`. Tests: `npm test`

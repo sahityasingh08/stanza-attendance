@@ -17,12 +17,18 @@ const longDate = (d) => new Date(`${d}T12:00:00`).toLocaleDateString('en-GB', { 
 const shift = (d, by) => { const t = new Date(`${d}T12:00:00`); t.setDate(t.getDate() + by); return dateOf(t); };
 const endOf = (d) => new Date(`${d}T24:00:00`).getTime();
 
-export function openMail(store, tablets, { now = () => new Date(), every = 20_000, more = {} } = {}) {
+// The app on the internet has no clock of its own (every = 0) and may run several times at once. There, keep holds it awake
+// until the emails are out, and hide and show encrypt the password of the sending address.
+export function openMail(store, tablets, { now = () => new Date(), every = 20_000, more = {}, keep = () => {}, hide = (v) => v, show = (v) => v } = {}) {
   const { db } = store;
   // Days that wait for the admin. choice is 'send' or 'skip' once there is one. told: the admin has got an email about it.
   db.exec('CREATE TABLE IF NOT EXISTS absence_days (date TEXT PRIMARY KEY, choice TEXT, told INTEGER NOT NULL DEFAULT 0)');
   const config = () => ({ on: false, from: '', host: '', port: 465, since: null, ...JSON.parse(store.raw('mail') ?? '{}') });
-  let running = null, problem = null, again = 0;
+  const password = () => { const kept = store.raw('mail_password'); return kept && show(kept); };
+  // What went wrong last, and when to try again. In the database, because another copy of the app may be the one that is asked.
+  const trouble = () => JSON.parse(store.raw('mail_trouble') ?? 'null');
+  const setTrouble = (t) => { if (t || trouble()) store.setRaw('mail_trouble', JSON.stringify(t)); };
+  let running = null, checked = 0;
 
   function connect({ from, host, port }, password) {
     const here = HERE.includes(host);
@@ -34,7 +40,7 @@ export function openMail(store, tablets, { now = () => new Date(), every = 20_00
   function explain(e, { host, port }) {
     const says = String(e.response ?? e.message).replace(/\s+/g, ' ').slice(0, 200);
     if (refused(e)) return `${host} does not accept this address with this password.${/gmail/.test(host) ? ' It has to be an app password. The normal password of the account does not work here.' : ' Many providers want an app password here, not the normal one.'}`;
-    if (!e.responseCode) return `${host} cannot be reached on port ${port}. Check the internet connection of this computer and the mail server. (${says})`;
+    if (!e.responseCode) return `${host} cannot be reached on port ${port}. Check the internet connection and the mail server. (${says})`;
     return `${host} answered: ${says}`;
   }
 
@@ -48,7 +54,7 @@ export function openMail(store, tablets, { now = () => new Date(), every = 20_00
   const send = (post, { from }, to, mail) => post.sendMail({ from: { name: store.settings().company, address: from }, to, headers: { 'Auto-Submitted': 'auto-generated' }, ...mail });
 
   // The students of a finished day whose parents have not been written to.
-  const open = (date) => store.absent(date).filter((s) => !db.prepare('SELECT 1 FROM absences WHERE employee_id = ? AND date = ?').get(s.id, date));
+  const open = (date) => { const done = new Set(db.prepare('SELECT employee_id id FROM absences WHERE date = ?').all(date).map((r) => r.id)); return store.absent(date).filter((s) => !done.has(s.id)); };
   const note = (id, date, sent, trouble = null) => db.prepare('INSERT OR REPLACE INTO absences (employee_id, date, sent_at, problem) VALUES (?, ?, ?, ?)').run(id, date, sent, trouble);
 
   // A wrong email worries a family for nothing. So a day waits when there may be marks the computer does not know of.
@@ -67,12 +73,15 @@ export function openMail(store, tablets, { now = () => new Date(), every = 20_00
     return list;
   }
 
+  // Only one copy of the app sends at a time. Should it stop halfway, the next one may start after six minutes.
+  const turn = (t) => db.prepare("INSERT INTO settings VALUES ('mail_turn', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE CAST(value AS INTEGER) < ?").run(String(t + 360_000), t).changes > 0;
+
   async function run() {
-    const c = config();
-    if (!c.on || now().getTime() < again) return;
-    let post = null; const line = () => (post ??= connect(c, store.raw('mail_password')));
+    const c = config(), t = now().getTime(), due = c.on && t >= (trouble()?.again ?? 0) ? days(c).filter((date) => open(date).length) : [];
+    if (!due.length || !turn(t)) return;
+    let post = null; const line = () => (post ??= connect(c, password()));
     try {
-      for (const date of days(c)) {
+      for (const date of due) {
         const left = open(date), wait = left.some((s) => s.parent_email) && hold(date);
         if (wait) { await tell(line, c, date, wait, left); continue; }
         for (const s of left) {
@@ -86,12 +95,14 @@ export function openMail(store, tablets, { now = () => new Date(), every = 20_00
           note(s.id, date, `${dateOf(now())} ${timeOf(now())}`);
         }
       }
-      problem = null; again = 0;
+      setTrouble(null);
     } catch (e) {
-      problem = explain(e, c); again = now().getTime() + (refused(e) ? 60 : 10) * 60_000;
-    } finally { post?.close(); }
+      setTrouble({ text: explain(e, c), again: now().getTime() + (refused(e) ? 60 : 10) * 60_000 });
+    } finally { post?.close(); store.setRaw('mail_turn', '0'); }
   }
   const check = () => (running ??= run().catch((e) => console.error('Mail:', e)).finally(() => { running = null; }));
+  // On the internet this is called whenever a tablet is in contact. Looking every ten minutes is enough.
+  const soon = () => { if (Date.now() - checked > 600_000) { checked = Date.now(); keep(check()); } };
 
   // If a day still waits after ten minutes, the sending address gets an email about it. Otherwise nobody would notice.
   async function tell(line, c, date, wait, left) {
@@ -109,7 +120,7 @@ export function openMail(store, tablets, { now = () => new Date(), every = 20_00
   function state() {
     const { since, ...c } = config(), last = db.prepare('SELECT MAX(date) d FROM absences').get().d;
     return {
-      ...c, saved: Boolean(store.raw('mail_password')), problem: c.on ? problem : null,
+      ...c, saved: Boolean(store.raw('mail_password')), problem: c.on ? trouble()?.text ?? null : null,
       waiting: c.on ? days({ since }).map((date) => { const left = open(date), wait = left.some((s) => s.parent_email) && hold(date); return wait && { date, text: reason(wait, date), students: left.length }; }).filter(Boolean) : [],
       last: last && { date: last, ...db.prepare("SELECT COUNT(sent_at) sent, SUM(problem = 'none') none, SUM(problem IS NOT NULL AND problem != 'none') refused FROM absences WHERE date = ?").get(last) },
       missing: store.employees().filter((e) => !e.parent_email).map((e) => e.name),
@@ -118,7 +129,7 @@ export function openMail(store, tablets, { now = () => new Date(), every = 20_00
 
   async function save(input) {
     const before = config(), on = Boolean(input.on);
-    if (!on) { store.setRaw('mail', JSON.stringify({ ...before, on })); problem = null; return state(); }
+    if (!on) { store.setRaw('mail', JSON.stringify({ ...before, on })); setTrouble(null); return state(); }
     const from = addresses(input.from);
     if (!from || from.includes(',')) throw new UserError('Enter the one address the emails are sent from.');
     if (/@(outlook|hotmail|live|msn)\./i.test(from)) throw new UserError('Outlook and Hotmail do not let apps send with a password any more. Use a Gmail address, for example.');
@@ -126,29 +137,29 @@ export function openMail(store, tablets, { now = () => new Date(), every = 20_00
     const [host, port] = typed && from === before.from || typed && !known ? [typed, Number(input.port) || 465] : known ?? [];
     if (!host || !/^[a-z0-9.:-]+$/.test(host) || !(port > 0 && port < 65536)) throw new UserError('Enter the mail server of this address under "Mail server". For a company address at Google it is smtp.gmail.com with port 465.');
     const c = { on, from, host, port, since: before.on ? before.since : dateOf(now()) };
-    const password = String(input.password ?? '').replace(/\s+/g, host === 'smtp.gmail.com' ? '' : ' ').trim() || (from === before.from && host === before.host ? store.raw('mail_password') : null);
-    if (!password && !HERE.includes(host)) throw new UserError('Enter the app password of this address.');
-    const post = connect(c, password);
+    const typedPassword = String(input.password ?? '').replace(/\s+/g, host === 'smtp.gmail.com' ? '' : ' ').trim(), secret = typedPassword || (from === before.from && host === before.host ? password() : null);
+    if (!secret && !HERE.includes(host)) throw new UserError('Enter the app password of this address.');
+    const post = connect(c, secret);
     try { await post.verify(); } catch (e) { throw new UserError(explain(e, c)); } finally { post.close(); }
-    store.setRaw('mail', JSON.stringify(c)); if (password) store.setRaw('mail_password', password);
-    problem = null; again = 0;
+    store.setRaw('mail', JSON.stringify(c)); if (typedPassword) store.setRaw('mail_password', hide(typedPassword));
+    setTrouble(null);
     return state();
   }
   // What parents get, with a made-up student, to the sending address.
   async function test() {
     const c = config();
     if (!c.from) throw new UserError('Save the address first.');
-    const post = connect(c, store.raw('mail_password')), mail = letter({ name: 'Asha Rao', room: '101' }, shift(dateOf(now()), -1));
+    const post = connect(c, password()), mail = letter({ name: 'Asha Rao', room: '101' }, shift(dateOf(now()), -1));
     try { await send(post, c, c.from, { ...mail, subject: `Example: ${mail.subject}` }); } catch (e) { throw new UserError(explain(e, c)); } finally { post.close(); }
     return { to: c.from };
   }
   function decide({ date, send: yes }) {
     if (!state().waiting.some((w) => w.date === date)) throw new UserError('This day is not waiting any more. Reload the page.', 409);
     db.prepare('INSERT INTO absence_days (date, choice) VALUES (?, ?) ON CONFLICT(date) DO UPDATE SET choice = excluded.choice').run(date, yes ? 'send' : 'skip');
-    if (yes) check();
+    if (yes) keep(check());
     return state();
   }
 
   const clock = every && setInterval(check, every); if (clock) clock.unref();
-  return { state, save, test, decide, check, close: () => clearInterval(clock) };
+  return { state, save, test, decide, check, soon, close: () => clearInterval(clock) };
 }

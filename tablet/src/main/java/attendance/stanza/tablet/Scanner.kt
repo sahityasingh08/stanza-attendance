@@ -119,8 +119,9 @@ class Scanner(private val vision: Vision, private val eye: Eye, private val stor
     private fun connect() {
         val code = store["code"]; val picture = eye.next()
         when {
-            code == null -> ui.connect("Connect this tablet", "On the computer, open Admin, then Tablet, and choose Connect a tablet. Hold the code it shows in front of this camera.")
+            code == null -> ui.connect("Connect this tablet", "On your computer, open Admin, then Tablet, and choose Show the code. Hold it in front of this camera.")
             now() - asked < 8000 -> ui.connect("Connecting", "")
+            Link.parse(code)?.online == true -> ui.connect("No connection to the internet", "Connect this tablet to a Wi-Fi with internet, or hold a new code in front of this camera.")
             else -> ui.connect("The computer does not answer", "Connect both to the same Wi-Fi, or hold a new code in front of this camera.")
         }
         val text = picture?.code()

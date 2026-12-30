@@ -1,0 +1,7 @@
+# What the app on the internet does not need. vendor comes from npm there, because an upload may have 100 MB at most.
+data
+dist
+vendor
+tablet
+test
+node_modules
